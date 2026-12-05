@@ -1,5 +1,6 @@
+import { rm } from 'node:fs/promises'
 import type { Context } from 'cordis'
-import { ui, type Feature } from '@auto-mas/plugin-sdk/server/features'
+import { ui, type Feature, type FeatureRuntime } from '@auto-mas/plugin-sdk/server/features'
 import { Schema } from '@auto-mas/plugin-sdk/server/schema'
 import { VirtualDisplay } from './lib/virtual-display.ts'
 
@@ -8,12 +9,16 @@ const Config = Schema.object({
   beforeDesktopGame: Schema.boolean().default(false).description('运行关联 Windows 桌面游戏的托管时按需挂接虚拟显示器'),
 })
 
-export default function createFeature(): Feature {
+export default function createFeature({ files }: FeatureRuntime): Feature {
   return { id, name: '虚拟显示器', description: '连接和释放由 Cordis 持有的 Parsec 虚拟显示器', component: {
     Config,
-    apply(ctx: Context, config: ReturnType<typeof Config>) {
-      const display = new VirtualDisplay()
-      ctx.effect(() => () => display.close().catch(error => ctx.logger(id).warn(error)))
+    async apply(ctx: Context, config: ReturnType<typeof Config>) {
+      const directory = await files.forPlugin(id).work()
+      const display = new VirtualDisplay(directory)
+      ctx.effect(() => async () => {
+        try { await display.close() }
+        finally { await rm(directory, { recursive: true, force: true }) }
+      })
       if (config.beforeDesktopGame && process.platform === 'win32' && process.arch === 'x64') ctx.on('mas/before-targets', async (script, options, cleanup) => {
         const game = script.game as { kind?: string } | undefined
         if (game?.kind !== 'desktop' && game?.kind !== 'starward') return

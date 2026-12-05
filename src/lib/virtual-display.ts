@@ -6,10 +6,10 @@ const helper = fileURLToPath(new URL('../assets/parsec-display.ps1', import.meta
 
 type DisplayProcess = { child: ChildProcessWithoutNullStreams; ready: Promise<number>; finished: Promise<void> }
 
-function start(mode: 'probe' | 'mount'): DisplayProcess {
+function start(mode: 'probe' | 'mount', directory: string): DisplayProcess {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('虚拟显示器仅支持 Windows x64')
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', helper, '-Mode', mode],
-    { windowsHide: true, stdio: 'pipe', shell: false })
+    { windowsHide: true, stdio: 'pipe', shell: false, env: { ...process.env, TMP: directory, TEMP: directory, TMPDIR: directory } })
   child.stdin.on('error', () => undefined)
   let diagnostic = ''
   child.stderr.setEncoding('utf8').on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000) })
@@ -18,6 +18,7 @@ function start(mode: 'probe' | 'mount'): DisplayProcess {
   const ready = new Promise<number>((resolve, reject) => {
     const deadline = setTimeout(() => {
       child.stdin.end()
+      if (mode === 'probe') child.kill()
       reject(new Error('等待虚拟显示器驱动响应超时'))
     }, 15000)
     deadline.unref()
@@ -50,21 +51,32 @@ function start(mode: 'probe' | 'mount'): DisplayProcess {
 export class VirtualDisplay {
   private process?: DisplayProcess
   private manual?: () => Promise<void>
+  private closed = false
   private references = 0
+  private readonly probes = new Set<Promise<void>>()
   private stopping?: Promise<void>
+
+  constructor(private readonly directory: string) {}
 
   get mounted() { return this.references > 0 }
 
   async probe() {
-    const { ready, finished } = start('probe')
-    const version = await ready
-    await finished
-    return version
+    if (this.closed) throw new Error('虚拟显示器插件已停止')
+    const { ready, finished } = start('probe', this.directory)
+    this.probes.add(finished)
+    try {
+      const [version] = await Promise.all([ready, finished])
+      return version
+    } finally {
+      await finished.catch(() => undefined)
+      this.probes.delete(finished)
+    }
   }
 
   async acquire() {
     await this.stopping
-    this.process ??= start('mount')
+    if (this.closed) throw new Error('虚拟显示器插件已停止')
+    this.process ??= start('mount', this.directory)
     const current = this.process
     this.references++
     let held = true
@@ -111,9 +123,12 @@ export class VirtualDisplay {
   }
 
   async close() {
+    this.closed = true
     this.manual = undefined
     this.references = 0
-    if (this.process && !this.stopping) await this.stop(this.process)
-    else await this.stopping
+    try {
+      if (this.process && !this.stopping) await this.stop(this.process)
+      else await this.stopping
+    } finally { await Promise.allSettled(this.probes) }
   }
 }
