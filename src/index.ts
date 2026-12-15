@@ -20,8 +20,7 @@ export default function createFeature({ files }: FeatureRuntime): Feature {
         finally { await rm(directory, { recursive: true, force: true }) }
       })
       if (config.beforeDesktopGame && process.platform === 'win32' && process.arch === 'x64') ctx.on('mas/before-targets', async (script, options, cleanup) => {
-        const game = script.game as { kind?: string } | undefined
-        if (game?.kind !== 'desktop' && game?.kind !== 'starward') return
+        if (script.target?.kind !== 'pc') return
         options.signal.throwIfAborted()
         cleanup.push(await display.acquire())
         options.log('虚拟显示器已挂接')

@@ -55,8 +55,9 @@ export class VirtualDisplay {
   private references = 0
   private readonly probes = new Set<Promise<void>>()
   private stopping?: Promise<void>
+  private readonly directory: string
 
-  constructor(private readonly directory: string) {}
+  constructor(directory: string) { this.directory = directory }
 
   get mounted() { return this.references > 0 }
 
